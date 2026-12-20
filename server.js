@@ -141,8 +141,8 @@ async function genererCode() {
 /* Démarrage : tables, migrations, premier administrateur, réglages par défaut. */
 async function demarrer() {
   await creerSchema(db);
-  try { await creerTablesTontine(); } // espace Tontine (même base de données, tables à part)
-  catch (e) { console.error('Tables Tontine non créées (le reste du site démarre quand même) :', e.message); }
+  await creerTablesTontine(); // espace Tontine (mêmes base de données, tables à part)
+  await completerDemandes(); // demandes : demandeur, avaliseur, à propos
 
   // Anciens conducteurs créés sans code
   for (const r of await db.all('SELECT id FROM clients WHERE code IS NULL')) {
@@ -1105,7 +1105,61 @@ app.put('/api/contrats/:type', exigerRole('admin'), h(async (req, res) => {
 /* ------------------------------------------------------------------ */
 const TYPES_DEMANDE = ['contrat', 'achat'];            // début de contrat / achat d'une moto
 const STATUTS_DEMANDE = ['en_attente', 'acceptee', 'refusee'];
-const COLS_DEMANDE = 'id, nom, telephone, adresse, type, type_contrat, moto_souhaitee, message, statut, reponse, code_client, compte_id, cree_le, traitee_le';
+const COLS_DEMANDE = 'id, nom, prenom, telephone, adresse, type, type_contrat, moto_souhaitee, message, avaliseur_nom, avaliseur_prenom, avaliseur_adresse, avaliseur_contact, statut, reponse, code_client, compte_id, cree_le, traitee_le';
+
+// La table des demandes est créée / complétée par server.js lui-même au démarrage (même base que le reste) : demandeur (nom, prénom, adresse,
+// téléphone), avaliseur (nom, prénom, adresse, contact) et « à propos du demandeur » (colonne message).
+const COLONNES_DEMANDES = [['prenom', 'TEXT'], ['avaliseur_nom', 'TEXT'], ['avaliseur_prenom', 'TEXT'], ['avaliseur_adresse', 'TEXT'], ['avaliseur_contact', 'TEXT']];
+async function completerDemandes() {
+  const { pk } = db.types;
+  await db.exec(`CREATE TABLE IF NOT EXISTS demandes (
+  id ${pk},
+  nom TEXT NOT NULL,
+  telephone TEXT,
+  adresse TEXT,
+  type TEXT NOT NULL,
+  type_contrat TEXT,
+  moto_souhaitee TEXT,
+  message TEXT,
+  statut TEXT NOT NULL DEFAULT 'en_attente',
+  reponse TEXT,
+  code_client TEXT,
+  compte_id INTEGER,
+  cree_le TEXT NOT NULL,
+  traitee_le TEXT
+)`);
+  for (const [col, def] of COLONNES_DEMANDES) await db.ajouterColonne('demandes', col, def);
+}
+
+// Lit et contrôle les informations d'une demande. existant = null à la création (tout est contrôlé) ; à la modification, seuls les champs envoyés le sont.
+function infosDemande(body, existant) {
+  const nouvelle = !existant, champs = {}, erreur = (m) => ({ erreur: m });
+  const a = (k) => body[k] !== undefined;
+  const vide = (s) => s || null;
+  if (nouvelle || a('nom')) { const n = texte(body.nom, 100); if (n.length < 2) return erreur('Entrez le nom du demandeur.'); champs.nom = n; }
+  if (nouvelle || a('prenom')) {
+    const p = texte(body.prenom, 100);
+    // anciennes demandes : le nom complet était saisi dans « nom » ; on n'impose le prénom que s'il existait déjà
+    if (p.length < 2 && (nouvelle || (existant.prenom || '').length >= 2)) return erreur('Entrez le prénom du demandeur.');
+    champs.prenom = vide(p);
+  }
+  if (nouvelle || a('telephone')) { const t = texte(body.telephone, 30); if (!t) return erreur('Entrez le numéro de téléphone du demandeur.'); champs.telephone = t; }
+  if (a('adresse')) champs.adresse = vide(texte(body.adresse, 200));
+  if (nouvelle || a('type')) { const ty = texte(body.type, 10); if (!TYPES_DEMANDE.includes(ty)) return erreur("Choisissez le type de demande (début de contrat ou achat d'une moto)."); champs.type = ty; }
+  if (a('type_contrat')) { const tc = texte(body.type_contrat, 20); if (tc && !TYPES_CONTRAT.includes(tc)) return erreur('Type de contrat invalide.'); champs.type_contrat = vide(tc); }
+  if (a('moto_souhaitee')) champs.moto_souhaitee = vide(texte(body.moto_souhaitee, 100));
+  if (a('message')) champs.message = vide(texte(body.message, 1000)); // « à propos du demandeur »
+  if (a('avaliseur_nom')) champs.avaliseur_nom = vide(texte(body.avaliseur_nom, 100));
+  if (a('avaliseur_prenom')) champs.avaliseur_prenom = vide(texte(body.avaliseur_prenom, 100));
+  if (a('avaliseur_adresse')) champs.avaliseur_adresse = vide(texte(body.avaliseur_adresse, 200));
+  if (a('avaliseur_contact')) champs.avaliseur_contact = vide(texte(body.avaliseur_contact, 30));
+  // L'avaliseur est facultatif à l'enregistrement, mais si on le renseigne, son nom et son contact sont obligatoires
+  const fin = Object.assign({}, existant || {}, champs);
+  if ((fin.avaliseur_nom || fin.avaliseur_prenom || fin.avaliseur_adresse || fin.avaliseur_contact) && !(fin.avaliseur_nom && fin.avaliseur_contact)) {
+    return erreur("Avaliseur : entrez au moins son nom et son contact (téléphone).");
+  }
+  return { champs };
+}
 
 // Liste (administrateur) : ?statut=en_attente|acceptee|refusee ; sans filtre, toutes les demandes. En attente d'abord.
 app.get('/api/demandes', exigerRole('admin'), h(async (req, res) => {
@@ -1122,17 +1176,12 @@ app.get('/api/demandes/:id', exigerRole('admin'), h(async (req, res) => {
 
 // Enregistrer une demande (administrateur ou caissière)
 app.post('/api/demandes', exigerRole('admin', 'caissiere'), h(async (req, res) => {
-  const nom = texte(req.body.nom, 100), telephone = texte(req.body.telephone, 30), adresse = texte(req.body.adresse, 200);
-  const type = texte(req.body.type, 10);
-  const typeContrat = texte(req.body.type_contrat, 20) || null;
-  const moto = texte(req.body.moto_souhaitee, 100) || null;
-  const message = texte(req.body.message, 1000) || null;
-  if (nom.length < 2) return res.status(400).json({ erreur: 'Entrez le nom du demandeur.' });
-  if (!telephone) return res.status(400).json({ erreur: 'Entrez le numéro de téléphone du demandeur.' });
-  if (!TYPES_DEMANDE.includes(type)) return res.status(400).json({ erreur: "Choisissez le type de demande (début de contrat ou achat d'une moto)." });
-  if (typeContrat && !TYPES_CONTRAT.includes(typeContrat)) return res.status(400).json({ erreur: 'Type de contrat invalide.' });
-  const id = await db.insertId('INSERT INTO demandes (nom, telephone, adresse, type, type_contrat, moto_souhaitee, message, statut, compte_id, cree_le) VALUES (?,?,?,?,?,?,?,?,?,?)',
-    [nom, telephone, adresse || null, type, typeContrat, moto, message, 'en_attente', req.user.id, now()]);
+  const r = infosDemande(req.body, null);
+  if (r.erreur) return res.status(400).json({ erreur: r.erreur });
+  const c = { adresse: null, type_contrat: null, moto_souhaitee: null, message: null, avaliseur_nom: null, avaliseur_prenom: null, avaliseur_adresse: null, avaliseur_contact: null, prenom: null, ...r.champs };
+  const id = await db.insertId(`INSERT INTO demandes (nom, prenom, telephone, adresse, type, type_contrat, moto_souhaitee, message, avaliseur_nom, avaliseur_prenom, avaliseur_adresse, avaliseur_contact, statut, compte_id, cree_le)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [c.nom, c.prenom, c.telephone, c.adresse, c.type, c.type_contrat, c.moto_souhaitee, c.message, c.avaliseur_nom, c.avaliseur_prenom, c.avaliseur_adresse, c.avaliseur_contact, 'en_attente', req.user.id, now()]);
   res.status(201).json(await db.get(`SELECT ${COLS_DEMANDE} FROM demandes WHERE id = ?`, [id]));
 }));
 
@@ -1141,6 +1190,10 @@ app.patch('/api/demandes/:id', exigerRole('admin'), h(async (req, res) => {
   const d = await db.get(`SELECT ${COLS_DEMANDE} FROM demandes WHERE id = ?`, [idParam(req.params.id)]);
   if (!d) return res.status(404).json({ erreur: 'Demande introuvable.' });
   const champs = {};
+  // Modification des informations de la demande (demandeur, avaliseur, à propos…) une fois enregistrée
+  const infos = infosDemande(req.body, d);
+  if (infos.erreur) return res.status(400).json({ erreur: infos.erreur });
+  Object.assign(champs, infos.champs);
   if (req.body.statut !== undefined) {
     if (!STATUTS_DEMANDE.includes(req.body.statut)) return res.status(400).json({ erreur: 'Statut invalide.' });
     champs.statut = req.body.statut;
@@ -1186,11 +1239,7 @@ const COLONNES_TONTINE = {
     ['compte_id', 'INTEGER'], ['cree_le', 'TEXT'], ['annule', 'INTEGER DEFAULT 0'], ['annule_par', 'INTEGER'], ['annule_le', 'TEXT']]
 };
 async function creerTablesTontine() {
-  const pk = (db.types && db.types.pk) || (db.dialect === 'postgres' ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT');
-  const ajouterColonne = typeof db.ajouterColonne === 'function' ? (t, c, d) => db.ajouterColonne(t, c, d) : async (t, c, d) => {
-    try { await db.exec(`ALTER TABLE ${t} ADD COLUMN ${db.dialect === 'postgres' ? 'IF NOT EXISTS ' : ''}${c} ${d}`); }
-    catch (e) { if (!/duplicate column|already exists/i.test(String(e && e.message))) throw e; }
-  };
+  const { pk } = db.types;
   await db.exec(`
 CREATE TABLE IF NOT EXISTS tontine_comptes (
   id ${pk},
@@ -1259,7 +1308,7 @@ CREATE TABLE IF NOT EXISTS tontine_remboursements (
 CREATE INDEX IF NOT EXISTS idx_tontine_prets ON tontine_prets (tontine_id);
 CREATE INDEX IF NOT EXISTS idx_tontine_remb ON tontine_remboursements (pret_id);
 `);
-  for (const [table, cols] of Object.entries(COLONNES_TONTINE)) for (const [col, def] of cols) await ajouterColonne(table, col, def);
+  for (const [table, cols] of Object.entries(COLONNES_TONTINE)) for (const [col, def] of cols) await db.ajouterColonne(table, col, def);
 }
 
 const FREQ_TONTINE = ['jour', 'semaine', 'mois'];
@@ -1348,6 +1397,17 @@ app.get('/api/tontine', exigerRole('admin'), h(async (req, res) => {
   versements.forEach((x) => { if (!parCompte.has(x.tontine_id)) parCompte.set(x.tontine_id, []); parCompte.get(x.tontine_id).push(x); });
   const pretsParCompte = await pretsDe(db, null);
   const liste = comptes.map((c) => ({ ...c, ...calculerTontine(c, parCompte.get(c.id) || [], aujourdhui, pretsParCompte.get(c.id) || []) }));
+  if (req.query.format === 'csv') {
+    const f = req.query.statut;
+    const sel = f === 'en_cours' || f === 'payee' ? liste.filter((c) => c.statut === f) : liste;
+    const RYTHME = { jour: 'par jour', semaine: 'par semaine', mois: 'par mois' };
+    const entetes = ['Nom', 'Téléphone', 'Versement par case', 'Rythme', 'Début', 'Cases payées', 'Total versé', 'Frais', 'Prêts en cours', 'Statut', 'Date du retrait', 'Prêts retenus', 'Montant remis'];
+    const lignes = sel.map((c) => [c.nom, csvTel(c.telephone), c.montant, RYTHME[c.frequence], c.date_debut, c.cases_payees, c.total, c.statut === 'payee' ? (c.frais_retenus || 0) : c.frais, c.prets_en_cours,
+      c.statut === 'payee' ? 'Retirée' : 'En cours', c.date_retrait || '', c.prets_retenus || '', c.montant_retire === null || c.montant_retire === undefined ? '' : c.montant_retire].map(csvEchappe).join(';'));
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="tontines_${aujourdhui}.csv"`);
+    return res.send('\uFEFF' + [entetes.join(';'), ...lignes].join('\r\n'));
+  }
   const enCours = liste.filter((c) => c.statut === 'en_cours');
   res.json({
     date: aujourdhui,
@@ -1419,70 +1479,37 @@ app.patch('/api/tontine/:id', exigerRole('admin'), h(async (req, res) => {
   res.json(await detailTontine(db, id));
 }));
 
-// Efface une tontine et tout son historique (versements, prêts, remboursements). À appeler dans une transaction.
-async function effacerTontine(tx, id) {
-  for (const t of ['tontine_remboursements', 'tontine_prets', 'tontine_versements']) await tx.run(`DELETE FROM ${t} WHERE tontine_id = ?`, [id]);
-  await tx.run('DELETE FROM tontine_comptes WHERE id = ?', [id]);
-}
-
-// Tontines dont le CYCLE EST TERMINÉ (toutes les cases payées) mais dont l'argent n'a pas encore été remis (situation « a_payer »).
-async function tontinesCycleTermine(q) {
-  const comptes = await q.all(`SELECT ${COLS_TONTINE} FROM tontine_comptes WHERE statut = 'en_cours'`);
-  if (!comptes.length) return [];
-  const versements = await q.all('SELECT tontine_id, date_versement, montant, annule FROM tontine_versements');
-  const parCompte = new Map();
-  versements.forEach((x) => { if (!parCompte.has(x.tontine_id)) parCompte.set(x.tontine_id, []); parCompte.get(x.tontine_id).push(x); });
-  const prets = await pretsDe(q, null), aujourdhui = jourLocal(new Date());
-  return comptes.filter((c) => calculerTontine(c, parCompte.get(c.id) || [], aujourdhui, prets.get(c.id) || []).situation === 'a_payer');
-}
-
-// Suppression EN LOT (administrateur), avec confirmation ?confirmer=SUPPRIMER :
-//  - DELETE /api/tontine/payees     : toutes les tontines déjà payées (la personne a retiré son argent) ;
-//  - DELETE /api/tontine/terminees  : toutes les tontines au cycle terminé mais pas encore payées (l'argent dû n'est alors plus suivi).
-// Ces routes sont déclarées AVANT « /api/tontine/:id », sinon « payees » serait pris pour un identifiant.
-const confirmeLot = (req) => texte(req.query.confirmer, 20).toUpperCase() === 'SUPPRIMER';
-app.delete('/api/tontine/payees', exigerRole('admin'), h(async (req, res) => {
-  if (!confirmeLot(req)) return res.status(400).json({ erreur: 'Confirmation manquante : tapez SUPPRIMER pour effacer toutes les tontines payées.' });
-  let supprimees = 0;
-  await db.tx(async (tx) => {
-    const ids = (await tx.all("SELECT id FROM tontine_comptes WHERE statut = 'payee'")).map((r) => r.id);
-    for (const id of ids) await effacerTontine(tx, id);
-    supprimees = ids.length;
-  });
-  res.json({ ok: true, supprimees });
-}));
-app.delete('/api/tontine/terminees', exigerRole('admin'), h(async (req, res) => {
-  if (!confirmeLot(req)) return res.status(400).json({ erreur: 'Confirmation manquante : tapez SUPPRIMER pour effacer tous les cycles terminés.' });
-  let supprimees = 0;
-  await db.tx(async (tx) => {
-    const liste = await tontinesCycleTermine(tx);
-    for (const c of liste) await effacerTontine(tx, c.id);
-    supprimees = liste.length;
-  });
-  res.json({ ok: true, supprimees });
-}));
-
-// Suppression d'une tontine. Possible si :
-//  - elle ne contient aucun versement ;
-//  - OU la personne a déjà retiré son argent (tontine « payée ») ;
-//  - OU son cycle est terminé (toutes les cases payées) : confirmation ?confirmer=SUPPRIMER exigée, car l'argent à remettre n'est alors plus suivi.
-// Une tontine en cours dont le cycle n'est pas terminé et qui a des versements ne se supprime pas (annuler les versements ou clôturer par un retrait).
-// L'historique (versements, prêts, remboursements) est effacé avec elle.
+// Suppression : seulement si aucun versement n'est enregistré (sinon, il faut annuler les versements ou clore la tontine par un retrait)
 app.delete('/api/tontine/:id', exigerRole('admin'), h(async (req, res) => {
   const id = idParam(req.params.id);
-  const c = await db.get(`SELECT ${COLS_TONTINE} FROM tontine_comptes WHERE id = ?`, [id]);
+  const c = await db.get('SELECT id, statut FROM tontine_comptes WHERE id = ?', [id]);
   if (!c) return res.status(404).json({ erreur: 'Tontine introuvable.' });
-  if (c.statut !== 'payee') {
-    const versements = await db.all('SELECT date_versement, montant, annule FROM tontine_versements WHERE tontine_id = ?', [id]);
-    if (versements.some((x) => !x.annule)) {
-      const prets = (await pretsDe(db, id)).get(id) || [];
-      const calc = calculerTontine(c, versements, jourLocal(new Date()), prets);
-      if (calc.situation !== 'a_payer') return res.status(409).json({ erreur: "Cette tontine contient des versements et son cycle n'est pas terminé : elle ne peut pas être supprimée. Annulez d'abord les versements, ou clôturez-la par un retrait." });
-      if (!confirmeLot(req)) return res.status(400).json({ erreur: "Ce cycle est terminé mais l'argent n'a pas encore été remis : confirmez la suppression en tapant SUPPRIMER." });
-    }
+  if (c.statut === 'payee') {
+    // La personne a déjà retiré son argent : la tontine peut être supprimée avec tout son historique (confirmation obligatoire)
+    if (texte(req.query.confirmer, 10) !== 'oui') return res.status(400).json({ erreur: 'Confirmation manquante pour supprimer cette tontine.' });
+  } else {
+    const nbV = (await db.get('SELECT COUNT(*) AS n FROM tontine_versements WHERE tontine_id = ? AND annule = 0', [id])).n;
+    if (nbV > 0) return res.status(409).json({ erreur: "Cette tontine contient de l'argent : elle ne peut être supprimée qu'après le retrait (ou après l'annulation de ses versements)." });
   }
-  await db.tx(async (tx) => { await effacerTontine(tx, id); });
+  await db.tx(async (tx) => {
+    for (const t of ['tontine_remboursements', 'tontine_prets', 'tontine_versements']) await tx.run(`DELETE FROM ${t} WHERE tontine_id = ?`, [id]);
+    await tx.run('DELETE FROM tontine_comptes WHERE id = ?', [id]);
+  });
   res.json({ ok: true });
+}));
+
+// Supprime EN UNE FOIS toutes les tontines dont la personne a déjà retiré son argent (statut « payee »), avec leur historique.
+// Les tontines en cours ne sont jamais touchées. Confirmation exigée : ?statut=payee&confirmer=SUPPRIMER
+app.delete('/api/tontine', exigerRole('admin'), h(async (req, res) => {
+  if (texte(req.query.statut, 10) !== 'payee') return res.status(400).json({ erreur: 'Seules les tontines déjà retirées (payées) peuvent être supprimées en une fois.' });
+  if (texte(req.query.confirmer, 20) !== 'SUPPRIMER') return res.status(400).json({ erreur: 'Confirmation manquante : tapez SUPPRIMER pour confirmer.' });
+  let n = 0;
+  await db.tx(async (tx) => {
+    n = (await tx.get("SELECT COUNT(*) AS n FROM tontine_comptes WHERE statut = 'payee'")).n;
+    for (const t of ['tontine_remboursements', 'tontine_prets', 'tontine_versements']) await tx.run(`DELETE FROM ${t} WHERE tontine_id IN (SELECT id FROM tontine_comptes WHERE statut = 'payee')`);
+    await tx.run("DELETE FROM tontine_comptes WHERE statut = 'payee'");
+  });
+  res.json({ supprimees: n });
 }));
 
 // Enregistrer un versement : par défaut le montant d'une case, à la date du jour. Un versement plus grand remplit plusieurs cases.
