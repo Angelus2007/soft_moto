@@ -940,10 +940,12 @@
     api('/api/demandes/' + id).then(function(d){
       if(d.statut !== 'en_attente') return;
       demandeId = d.id; openForm();
-      $('newName').value = d.nom || ''; $('newPhone').value = d.telephone || ''; $('newAddress').value = d.adresse || '';
+      $('newName').value = [d.nom, d.prenom].filter(Boolean).join(' '); $('newPhone').value = d.telephone || ''; $('newAddress').value = d.adresse || '';
+      // L'avaliseur de la demande devient le témoin du contrat
+      $('newWitnessName').value = [d.avaliseur_nom, d.avaliseur_prenom].filter(Boolean).join(' '); $('newWitnessPhone').value = d.avaliseur_contact || ''; $('newWitnessAddress').value = d.avaliseur_adresse || '';
       // Achat d'une moto : le contrat « Droit d'usage » mène au certificat de propriété ; sinon on reprend le contrat souhaité
       choisirType(d.type_contrat || (d.type === 'achat' ? 'droit_usage' : ''));
-      $('addFormError').textContent = 'Formulaire prérempli depuis la demande de ' + d.nom + '. Complétez le reste puis enregistrez : la demande passera en « acceptée ».';
+      $('addFormError').textContent = 'Formulaire prérempli depuis la demande de ' + [d.nom, d.prenom].filter(Boolean).join(' ') + (d.avaliseur_nom ? ' (avaliseur compris)' : '') + '. Complétez le reste puis enregistrez : la demande passera en « acceptée ».';
       $('newCode').focus();
     }).catch(function(){});
   })();
