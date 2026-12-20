@@ -242,6 +242,10 @@
   .dem-new.open{ display:block; }
   .dem-grid{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; }
   .dem-grid .full{ grid-column:1/-1; }
+  .dem-sec{ font-weight:700; font-size:12.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--accent-dark); margin:18px 0 8px; padding-bottom:5px; border-bottom:1.5px solid var(--border); }
+  .dem-form-titre{ font-family:var(--serif); font-size:20px; margin:0 0 2px; }
+  .dem-sec:first-of-type{ margin-top:8px; }
+  .dem-av{ margin:6px 0 0; font-size:13px; color:var(--ink-soft); }
   .dem-grid label{ display:block; font-size:12.5px; font-weight:600; color:var(--ink-soft); margin-bottom:4px; }
   .dem-grid input,.dem-grid select,.dem-grid textarea{ width:100%; font:inherit; padding:10px 12px; border:1.5px solid var(--border); border-radius:10px; background:var(--panel); color:var(--ink); }
   .dem-grid textarea{ min-height:70px; resize:vertical; }
@@ -368,17 +372,38 @@
     </div>
 
     <div class="dem-new" id="newBox">
+      <h2 class="dem-form-titre" id="formTitre">Nouvelle demande</h2>
+
+      <p class="dem-sec">Objet de la demande</p>
       <div class="dem-grid">
-        <div><label for="dNom">Nom et prénoms</label><input type="text" id="dNom" maxlength="100" autocomplete="off"></div>
-        <div><label for="dTel">Téléphone</label><input type="tel" id="dTel" maxlength="30" autocomplete="off" placeholder="+229 …"></div>
-        <div><label for="dAdr">Adresse (facultatif)</label><input type="text" id="dAdr" maxlength="200" autocomplete="off"></div>
         <div><label for="dType">Type de demande</label>
           <select id="dType"><option value="contrat">Début d'un contrat</option><option value="achat">Achat d'une moto</option></select></div>
         <div><label for="dContrat">Contrat souhaité</label>
           <select id="dContrat"><option value="">À définir</option><option value="journee_payee">Journée payée</option><option value="droit_usage">Droit d'usage</option></select></div>
-        <div><label for="dMoto">Moto souhaitée (facultatif)</label><input type="text" id="dMoto" maxlength="100" autocomplete="off" placeholder="ex. TVS, neuve"></div>
-        <div class="full"><label for="dMsg">Message / précisions (facultatif)</label><textarea id="dMsg" maxlength="1000"></textarea></div>
+        <div class="full"><label for="dMoto">Moto souhaitée (facultatif)</label><input type="text" id="dMoto" maxlength="100" autocomplete="off" placeholder="ex. TVS, neuve"></div>
       </div>
+
+      <p class="dem-sec">Le demandeur</p>
+      <div class="dem-grid">
+        <div><label for="dNom">Nom</label><input type="text" id="dNom" maxlength="100" autocomplete="off"></div>
+        <div><label for="dPrenom">Prénom</label><input type="text" id="dPrenom" maxlength="100" autocomplete="off"></div>
+        <div><label for="dAdr">Adresse</label><input type="text" id="dAdr" maxlength="200" autocomplete="off"></div>
+        <div><label for="dTel">Numéro de téléphone</label><input type="tel" id="dTel" maxlength="30" autocomplete="off" placeholder="+229 …"></div>
+      </div>
+
+      <p class="dem-sec">L'avaliseur</p>
+      <div class="dem-grid">
+        <div><label for="aNom">Nom</label><input type="text" id="aNom" maxlength="100" autocomplete="off"></div>
+        <div><label for="aPrenom">Prénom</label><input type="text" id="aPrenom" maxlength="100" autocomplete="off"></div>
+        <div><label for="aAdr">Adresse</label><input type="text" id="aAdr" maxlength="200" autocomplete="off"></div>
+        <div><label for="aContact">Contact (téléphone)</label><input type="tel" id="aContact" maxlength="30" autocomplete="off" placeholder="+229 …"></div>
+      </div>
+
+      <p class="dem-sec">À propos du demandeur</p>
+      <div class="dem-grid">
+        <div class="full"><label for="dApropos">Profession, situation, références, remarques… (facultatif)</label><textarea id="dApropos" maxlength="1000" style="min-height:90px;"></textarea></div>
+      </div>
+
       <p class="dem-err" id="dErr" role="alert"></p>
       <div style="margin-top:12px; display:flex; gap:8px;"><button type="button" class="btn" id="dSave">Enregistrer la demande</button><button type="button" class="btn ghost" id="dCancel">Annuler</button></div>
     </div>
@@ -424,6 +449,7 @@
   const CONTRATS = { journee_payee: 'Journée payée', droit_usage: "Droit d'usage" };
   const FILTRES = [{ cle: 'en_attente', nom: 'En attente' }, { cle: 'acceptee', nom: 'Acceptées' }, { cle: 'refusee', nom: 'Refusées' }, { cle: 'toutes', nom: 'Toutes' }];
   let demandes = [], erreur = '', filtre = 'en_attente';
+  const nomComplet = (d) => [d.nom, d.prenom].filter(Boolean).join(' ');
   const json = (m, o) => ({ method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
 
   function render(){
@@ -435,6 +461,7 @@
     }).join('');
     const l = demandes.filter(function(d){ return filtre === 'toutes' || d.statut === filtre; });
     $('demList').innerHTML = l.map(function(d){
+      const complet = nomComplet(d);
       const tags = '<span class="dem-tag ' + d.type + '">' + esc(TYPES[d.type] || d.type) + '</span>' +
         (d.type_contrat ? '<span class="dem-tag">' + esc(CONTRATS[d.type_contrat] || d.type_contrat) + '</span>' : '') +
         (d.moto_souhaitee ? '<span class="dem-tag">' + esc(d.moto_souhaitee) + '</span>' : '') +
@@ -447,11 +474,14 @@
         actions = (d.code_client ? '<a class="btn ghost sm" href="fiche-conducteur.html?code=' + encodeURIComponent(d.code_client) + '">Fiche ' + esc(d.code_client) + '</a>' : '') +
           '<button type="button" class="btn ghost sm" data-act="reopen">Remettre en attente</button>';
       }
-      actions += '<button type="button" class="btn ghost sm" data-act="del">Supprimer</button>';
-      return '<div class="dem-row" data-id="' + d.id + '"><div class="dem-who"><div class="avatar ' + avatarClass(d.nom) + '">' + esc(initials(d.nom)) + '</div><div style="min-width:0">' +
-        '<div class="p-name">' + esc(d.nom) + '</div><div class="p-sub">' + esc(d.telephone || '—') + (d.adresse ? ' · ' + esc(d.adresse) : '') + ' · demandé le ' + esc(dateFR(d.cree_le)) + '</div>' +
-        '<div class="dem-tags">' + tags + '</div>' +
-        (d.message ? '<p class="dem-msg">' + esc(d.message) + '</p>' : '') +
+      actions += '<button type="button" class="btn ghost sm" data-act="edit">Modifier</button><button type="button" class="btn ghost sm" data-act="del">Supprimer</button>';
+      const av = (d.avaliseur_nom || d.avaliseur_contact)
+        ? '<p class="dem-av"><strong>Avaliseur :</strong> ' + esc([d.avaliseur_nom, d.avaliseur_prenom].filter(Boolean).join(' ')) + (d.avaliseur_contact ? ' · ' + esc(d.avaliseur_contact) : '') + (d.avaliseur_adresse ? ' · ' + esc(d.avaliseur_adresse) : '') + '</p>'
+        : '<p class="dem-av" style="color:var(--ink-faint);">Avaliseur : non renseigné</p>';
+      return '<div class="dem-row" data-id="' + d.id + '"><div class="dem-who"><div class="avatar ' + avatarClass(complet) + '">' + esc(initials(complet)) + '</div><div style="min-width:0">' +
+        '<div class="p-name">' + esc(complet) + '</div><div class="p-sub">' + esc(d.telephone || '—') + (d.adresse ? ' · ' + esc(d.adresse) : '') + ' · demandé le ' + esc(dateFR(d.cree_le)) + '</div>' +
+        '<div class="dem-tags">' + tags + '</div>' + av +
+        (d.message ? '<p class="dem-msg"><strong>À propos :</strong> ' + esc(d.message) + '</p>' : '') +
         (d.reponse ? '<p class="dem-msg"><strong>Réponse :</strong> ' + esc(d.reponse) + '</p>' : '') + '</div></div>' +
         '<div class="dem-act">' + actions + '</div></div>';
     }).join('');
@@ -464,18 +494,29 @@
   charger();
   $('filtres').addEventListener('click', function(e){ const b = e.target.closest('button[data-f]'); if(!b) return; filtre = b.dataset.f; render(); });
 
-  // Nouvelle demande
-  $('newToggle').addEventListener('click', function(){ $('newBox').classList.toggle('open'); $('dNom').focus(); });
-  $('dCancel').addEventListener('click', function(){ $('newBox').classList.remove('open'); $('dErr').textContent = ''; });
+  // Nouvelle demande / modification d'une demande enregistrée (même formulaire)
+  let editId = null;
+  const CHAMPS = { nom: 'dNom', prenom: 'dPrenom', adresse: 'dAdr', telephone: 'dTel', type: 'dType', type_contrat: 'dContrat', moto_souhaitee: 'dMoto', message: 'dApropos',
+    avaliseur_nom: 'aNom', avaliseur_prenom: 'aPrenom', avaliseur_adresse: 'aAdr', avaliseur_contact: 'aContact' };
+  function ouvrirFormulaire(dem){
+    editId = dem ? dem.id : null;
+    Object.keys(CHAMPS).forEach(function(k){ $(CHAMPS[k]).value = dem && dem[k] != null ? dem[k] : (k === 'type' ? 'contrat' : ''); });
+    $('formTitre').textContent = dem ? 'Modifier la demande de ' + nomComplet(dem) : 'Nouvelle demande';
+    $('dSave').textContent = dem ? 'Enregistrer les modifications' : 'Enregistrer la demande';
+    $('dErr').textContent = ''; $('newBox').classList.add('open'); $('newBox').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('dNom').focus();
+  }
+  function fermerFormulaire(){ $('newBox').classList.remove('open'); $('dErr').textContent = ''; editId = null; }
+  $('newToggle').addEventListener('click', function(){ if($('newBox').classList.contains('open') && editId === null) fermerFormulaire(); else ouvrirFormulaire(null); });
+  $('dCancel').addEventListener('click', fermerFormulaire);
   $('dSave').addEventListener('click', function(){
-    const btn = this; $('dErr').textContent = '';
-    btn.disabled = true;
-    api('/api/demandes', json('POST', { nom: $('dNom').value, telephone: $('dTel').value, adresse: $('dAdr').value, type: $('dType').value,
-      type_contrat: $('dContrat').value, moto_souhaitee: $('dMoto').value, message: $('dMsg').value }))
+    const btn = this; $('dErr').textContent = ''; btn.disabled = true;
+    const corps = {}; Object.keys(CHAMPS).forEach(function(k){ corps[k] = $(CHAMPS[k]).value; });
+    const modif = editId !== null;
+    api(modif ? '/api/demandes/' + editId : '/api/demandes', json(modif ? 'PATCH' : 'POST', corps))
       .then(function(d){
-        demandes.unshift(d); filtre = 'en_attente';
-        ['dNom', 'dTel', 'dAdr', 'dMoto', 'dMsg'].forEach(function(i){ $(i).value = ''; }); $('dContrat').value = '';
-        $('newBox').classList.remove('open'); render(); if(window.smToast) smToast('Demande enregistrée.');
+        if(modif){ const i = demandes.findIndex(function(x){ return x.id === d.id; }); if(i >= 0) demandes[i] = d; }
+        else { demandes.unshift(d); filtre = 'en_attente'; }
+        fermerFormulaire(); render(); if(window.smToast) smToast(modif ? 'Demande modifiée.' : 'Demande enregistrée.');
       })
       .catch(function(err){ $('dErr').textContent = smMessage(err); })
       .finally(function(){ btn.disabled = false; });
@@ -489,14 +530,15 @@
       api('/api/demandes/' + id, json('PATCH', o)).then(function(m){ demandes[demandes.indexOf(d)] = m; render(); if(window.smToast) smToast(msg); })
         .catch(function(err){ alert(smMessage(err)); });
     }
+    if(b.dataset.act === 'edit'){ ouvrirFormulaire(d); return; }
     if(b.dataset.act === 'refuse'){
-      const motif = window.prompt('Refuser la demande de ' + d.nom + ' ?\nMotif (facultatif) :', '');
+      const motif = window.prompt('Refuser la demande de ' + nomComplet(d) + ' ?\nMotif (facultatif) :', '');
       if(motif === null) return;
       maj({ statut: 'refusee', reponse: motif }, 'Demande refusée.');
     } else if(b.dataset.act === 'reopen'){
       maj({ statut: 'en_attente' }, 'Demande remise en attente.');
     } else {
-      if(!window.confirm('Supprimer définitivement la demande de ' + d.nom + ' ?')) return;
+      if(!window.confirm('Supprimer définitivement la demande de ' + nomComplet(d) + ' ?')) return;
       api('/api/demandes/' + id, { method: 'DELETE' }).then(function(){ demandes = demandes.filter(function(x){ return x.id !== id; }); render(); })
         .catch(function(err){ alert(smMessage(err)); });
     }
